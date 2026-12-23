@@ -45,3 +45,21 @@ jobs:
           gh release create "$TAG" admin.luac update.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes "MoonLoader / LuaJIT 2.1. Install admin.luac once; future releases are checked automatically on startup. SHA-256 integrity verified." --draft
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,tagName,isDraft,assets,url
+      - name: Verify test release and remove only the preceding release
+        if: steps.meta.outputs.tag == 'v20261223162418'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          PREVIOUS_TAG: v20261223155953
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$TAG" != "$PREVIOUS_TAG"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern admin.luac --pattern update.txt --dir "$temp"
+          cmp admin.luac "$temp/admin.luac"
+          cmp update.txt "$temp/update.txt"
+          gh release delete "$PREVIOUS_TAG" --repo "$GITHUB_REPOSITORY" --yes

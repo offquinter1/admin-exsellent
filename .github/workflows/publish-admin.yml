@@ -1,0 +1,47 @@
+name: Publish Admin LUAC release
+on:
+  push:
+    branches: [main]
+    paths: [admin.luac, update.txt]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: admin-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Validate release assets
+        id: meta
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import datetime, hashlib, os, pathlib, re
+          meta = pathlib.Path('update.txt').read_text(encoding='ascii')
+          m = re.fullmatch(r'version=(\d{14})\nsize=(\d+)\nsha256=([0-9a-f]{64})\n', meta)
+          assert m, 'Invalid manifest'
+          version, size, digest = m.groups()
+          data = pathlib.Path('admin.luac').read_bytes()
+          assert len(data) == int(size) and data.startswith(b'\x1bLJ\x02\x02')
+          assert hashlib.sha256(data).hexdigest() == digest
+          date = datetime.datetime.strptime(version, '%Y%m%d%H%M%S').strftime('%d.%m.%Y')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'tag=v{version}\ntitle=admin v{date}\n')
+          PY
+      - name: Publish release (only bytecode and manifest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TITLE: ${{ steps.meta.outputs.title }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; not overwriting any assets."
+            exit 0
+          fi
+          gh release create "$TAG" admin.luac update.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes "MoonLoader / LuaJIT 2.1. Install admin.luac once; future releases are checked automatically on startup. SHA-256 integrity verified." --draft
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json name,tagName,isDraft,assets,url
